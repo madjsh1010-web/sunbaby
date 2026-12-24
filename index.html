@@ -249,6 +249,17 @@
     import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'twins-photo-viewer';
+    // 직접 만드신 sunbaby Firebase 프로젝트 설정값
+    const DEFAULT_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyCGu_4jXybPnqTcJpU-rEiDAnRJJ0zvnVM",
+      authDomain: "sunbaby-40c47.firebaseapp.com",
+      projectId: "sunbaby-40c47",
+      storageBucket: "sunbaby-40c47.firebasestorage.app",
+      messagingSenderId: "263090671952",
+      appId: "1:263090671952:web:d9aabcf50ae825912f5c55",
+      measurementId: "G-J1ELCF2GJL"
+    };
+
     let db = null;
     let auth = null;
     let currentUser = null;
@@ -256,8 +267,9 @@
 
     async function initCloudSync() {
       try {
-        if (typeof __firebase_config === 'undefined') return;
-        const firebaseConfig = JSON.parse(__firebase_config);
+        const firebaseConfig = typeof __firebase_config !== 'undefined'
+          ? JSON.parse(__firebase_config)
+          : DEFAULT_FIREBASE_CONFIG;
         const app = initializeApp(firebaseConfig);
         db = getFirestore(app);
         auth = getAuth(app);
