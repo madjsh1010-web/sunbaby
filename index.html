@@ -246,7 +246,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { getFirestore, doc, setDoc, onSnapshot, collection, getDocs, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'twins-photo-viewer';
     // 직접 만드신 sunbaby Firebase 프로젝트 설정값
@@ -264,6 +264,7 @@
     let auth = null;
     let currentUser = null;
     let sharedDocRef = null;
+    let photosColRef = null;
 
     async function initCloudSync() {
       try {
@@ -284,27 +285,45 @@
 
         if (!currentUser) return;
 
-        // RULE 1: 공개 공유 경로 사용
+        // 드라이브 링크용 문서 & 사진 1장씩 따로 저장하는 컬렉션
         sharedDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'sunshine_album', 'shared');
+        photosColRef = collection(db, 'artifacts', appId, 'public', 'data', 'sunshine_photos');
 
-        // 실시간 변경 감지 (다른 기기에서 올리면 즉시 반영)
+        // 1) 구글 드라이브 링크 실시간 감지
         onSnapshot(
           sharedDocRef,
           (snap) => {
             if (snap.exists()) {
               const data = snap.data();
               window.__cloudDriveLinksRaw = typeof data.driveLinksRaw === 'string' ? data.driveLinksRaw : '';
-              window.__cloudUploadedPhotos = Array.isArray(data.uploadedPhotos) ? data.uploadedPhotos : [];
             } else {
               window.__cloudDriveLinksRaw = '';
-              window.__cloudUploadedPhotos = [];
             }
             if (typeof window.onCloudDataUpdated === 'function') {
               window.onCloudDataUpdated();
             }
           },
           (error) => {
-            console.error('클라우드 동기화 오류:', error);
+            console.error('클라우드 링크 동기화 오류:', error);
+          }
+        );
+
+        // 2) 업로드된 사진 컬렉션 실시간 감지 (문서당 1MB 제한 해결)
+        onSnapshot(
+          photosColRef,
+          (snap) => {
+            const list = [];
+            snap.forEach((d) => {
+              list.push({ id: d.id, ...d.data() });
+            });
+            list.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+            window.__cloudUploadedPhotos = list;
+            if (typeof window.onCloudDataUpdated === 'function') {
+              window.onCloudDataUpdated();
+            }
+          },
+          (error) => {
+            console.error('클라우드 사진 동기화 오류:', error);
           }
         );
       } catch (err) {
@@ -312,15 +331,40 @@
       }
     }
 
-    // 클라우드에 햇살둥이 사진 데이터 저장
+    // 클라우드에 햇살둥이 사진 데이터 저장 (사진 1장당 별도 문서로 저장)
     window.saveCloudSunshineData = async function (driveLinksRaw, uploadedPhotos) {
-      if (!currentUser || !sharedDocRef) return false;
+      if (!currentUser || !sharedDocRef || !photosColRef) return false;
       try {
+        // 드라이브 링크 저장
         await setDoc(sharedDocRef, {
           driveLinksRaw: driveLinksRaw || '',
-          uploadedPhotos: Array.isArray(uploadedPhotos) ? uploadedPhotos : [],
           updatedAt: Date.now()
         });
+
+        // 사진 배열이 비어 있으면 기존 사진 문서 모두 삭제 (초기화)
+        const photos = Array.isArray(uploadedPhotos) ? uploadedPhotos : [];
+        if (photos.length === 0) {
+          const existing = await getDocs(photosColRef);
+          await Promise.all(existing.docs.map((d) => deleteDoc(d.ref)));
+          return true;
+        }
+
+        // 아직 저장되지 않은 새 사진만 각자의 문서로 업로드
+        for (let i = 0; i < photos.length; i++) {
+          const p = photos[i];
+          if (!p || !p.img) continue;
+          const docId = p.id || `photo_${Date.now()}_${i}`;
+          if (!p.id) {
+            p.id = docId;
+            await setDoc(doc(photosColRef, docId), {
+              title: p.title || `우리 아기 사진 ${i + 1}`,
+              sound: p.sound || '사랑하는 해든이 & 해율이 💛',
+              emoji: p.emoji || '👶',
+              img: p.img,
+              createdAt: p.createdAt || (Date.now() + i)
+            });
+          }
+        }
         return true;
       } catch (err) {
         console.error('클라우드 저장 오류:', err);
